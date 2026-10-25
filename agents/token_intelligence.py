@@ -296,9 +296,6 @@ def run_token_intelligence(state):
                     },
                 }
 
-        # --------------------------------------------------
-        # COVERAGE STATUS
-        # --------------------------------------------------
 
         if (
             record["dex_screener"]["available"]
