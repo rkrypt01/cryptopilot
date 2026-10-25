@@ -160,7 +160,7 @@ def _score_token(holding, token_rec, now_ms):
     else:
         sec_pts += 6 if is_verified else 18
         if not is_verified:
-            flags.append("No GoPlus security data")
+            flags.append("Limited security data")
 
     sec_pts = min(40.0, sec_pts)
 
@@ -243,7 +243,7 @@ def _score_token(holding, token_rec, now_ms):
     if critical_flags:
         security_status = f"Critical: {critical_flags[0]}"
     elif not goplus.get("available"):
-        security_status = "Verified (no GoPlus)" if is_verified else "No GoPlus data"
+        security_status = "Verified (limited security data)" if is_verified else "Limited security data"
     elif total_token_score >= 60 or len(flags) >= 3:
         security_status = f"High Risk ({len(all_flags)} flags)"
     elif all_flags:

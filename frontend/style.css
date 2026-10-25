@@ -38,6 +38,19 @@ textarea:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(23,107,13
 .error { min-height: 18px; margin: 10px 0 0; color: var(--red); font-size: 12px; }
 .hidden { display: none; }
 .status { color: var(--blue); font-size: 12px; font-weight: 700; }
+/* Progress bar */
+.progress-bar-track { width: 100%; height: 10px; background: #e2eaef; border-radius: 99px; margin-top: 6px; overflow: hidden; }
+.progress-bar-fill { height: 100%; background: var(--blue); border-radius: 99px; transition: width 0.55s ease; }
+.progress-pct { text-align: center; font-size: 11px; font-weight: 700; color: var(--blue); margin-top: 6px; }
+.active-agent-label { text-align: center; font-size: 12px; margin-top: 10px; min-height: 24px; font-weight: 600; color: var(--muted); }
+.agent-running { color: var(--blue); animation: blink 1s step-start infinite; }
+.agent-done-inline { color: var(--green); }
+@keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+/* Final agent flow line */
+.agent-flow-line { display: flex; align-items: center; justify-content: center; gap: 5px; flex-wrap: wrap; margin-top: 16px; padding-top: 14px; border-top: 1px solid #edf1f3; }
+.flow-label { font-size: 11px; font-weight: 700; color: var(--green); }
+.flow-arrow { font-size: 11px; color: #94a2ab; }
+/* Legacy timeline (kept for reference but hidden) */
 .timeline { display: grid; gap: 0; }
 .timeline-item { display: grid; grid-template-columns: 34px 1fr auto; gap: 12px; align-items: center; padding: 15px 0; border-top: 1px solid #edf1f3; }
 .step-icon { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; background: #edf2f5; color: #718491; font-size: 11px; font-weight: 700; }
@@ -48,9 +61,14 @@ textarea:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(23,107,13
 .timeline-item.active .step-state { color: var(--blue); font-weight: 700; }
 .timeline-item.done .step-icon { background: var(--mint); color: var(--green); }
 .timeline-item.done .step-state { color: var(--green); font-weight: 700; }
+/* Report section */
 .report-heading { align-items: flex-start; }
 .report-heading p { margin: 7px 0 0; color: var(--muted); font-size: 11px; }
+.report-actions { display: flex; gap: 10px; align-items: center; flex-shrink: 0; }
 .download-btn { white-space: nowrap; }
+/* Secondary button (Reset) */
+.secondary-btn { display: inline-flex; justify-content: center; align-items: center; gap: 8px; border: 1.5px solid var(--blue); border-radius: 9px; padding: 11px 16px; background: transparent; color: var(--blue); font: 700 13px "DM Sans", sans-serif; cursor: pointer; transition: .2s ease; white-space: nowrap; }
+.secondary-btn:hover { background: var(--blue); color: white; }
 #pdf-frame { width: 100%; height: 760px; border: 1px solid var(--line); border-radius: 9px; background: #eef2f4; }
 footer { display: flex; justify-content: space-between; padding: 26px 2px 40px; color: #82919a; font-size: 10px; }
 @media (max-width: 620px) {
@@ -58,8 +76,10 @@ footer { display: flex; justify-content: space-between; padding: 26px 2px 40px; 
   .panel { padding: 19px; }
   .panel-heading { align-items: flex-start; flex-direction: column; }
   .report-heading { flex-direction: column; }
+  .report-actions { flex-direction: column; align-items: flex-start; }
   .timeline-item { grid-template-columns: 30px 1fr; }
   .step-state { grid-column: 2; }
+  .agent-flow-line { gap: 4px; }
   #pdf-frame { height: 580px; }
   footer { flex-direction: column; gap: 8px; }
   .top-note { font-size: 8px; }

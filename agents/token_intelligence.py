@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 import os
 import time
@@ -320,56 +321,62 @@ def _fetch_geckoterminal(session, candidates, dex_results):
         dex_avail = (dex_results.get(c["key"]) or {}).get("available")
         if not dex_avail or not c.get("is_verified") or len(pool_targets) < 6:
             pool_targets.append(c)
-    # Keep pool requests bounded to stay comfortably under GeckoTerminal's ~30 req/min limit.
-    for idx, c in enumerate(pool_targets[:12]):
+
+    # Parallel pool fetches (max 3 workers — GeckoTerminal is ~30 req/min, 3 workers ≈ 18 req/min safe).
+    def _fetch_one_pool(c):
         chain_key = str(c.get("chain", "")).lower().replace(" ", "")
         net = (CHAIN_MAP.get(chain_key) or {}).get("gecko")
         if not net:
-            continue
-        if idx > 0:
-            time.sleep(0.25)
+            return c["key"], None
+        time.sleep(0.25)  # polite pacing even in parallel
         addr = _norm_addr(c["contract"], c["chain"])
         pool_data = get_json(
             f"{GECKO_BASE}/networks/{net}/tokens/{addr}/pools",
             params={"page": 1},
             headers=GECKO_HEADERS,
-            session=session,
+            session=None,
         )
-        pools = (pool_data or {}).get("data") or []
-        if not pools:
-            continue
-        best_pool = max(
-            pools,
-            key=lambda p: _float((p.get("attributes") or {}).get("reserve_in_usd")) or 0.0,
-        )
-        attrs = best_pool.get("attributes") or {}
-        vol = attrs.get("volume_usd") or {}
-        chg = attrs.get("price_change_percentage") or {}
-        tx_h24 = ((attrs.get("transactions") or {}).get("h24")) or {}
-        created_iso = attrs.get("pool_created_at")
+        return c["key"], pool_data
 
-        rec = gecko_by_key[c["key"]]
-        rec["available"] = True
-        rec["pool_name"] = attrs.get("name")
-        rec["pool_reserve_in_usd"] = _float(attrs.get("reserve_in_usd"))
-        # Preserve multi-pool total reserve if larger, otherwise use pool reserve.
-        total_res = rec.get("total_reserve_in_usd")
-        pool_res = rec["pool_reserve_in_usd"]
-        if total_res is None or (pool_res is not None and pool_res > total_res):
-            rec["reserve_in_usd"] = pool_res
-        if rec.get("volume_24h_usd") is None:
-            rec["volume_24h_usd"] = _float(vol.get("h24"))
-        if rec.get("price_usd") is None:
-            rec["price_usd"] = _float(attrs.get("token_price_usd") or attrs.get("base_token_price_usd"))
-        if rec.get("fdv_usd") is None:
-            rec["fdv_usd"] = _float(attrs.get("fdv_usd"))
-        if rec.get("market_cap_usd") is None:
-            rec["market_cap_usd"] = _float(attrs.get("market_cap_usd"))
-        rec["pool_created_at"] = created_iso
-        rec["pool_created_at_ms"] = _parse_iso_ms(created_iso)
-        rec["price_change_24h_pct"] = _float(chg.get("h24"))
-        rec["buys_24h"] = _int(tx_h24.get("buys"))
-        rec["sells_24h"] = _int(tx_h24.get("sells"))
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        pool_futs = {ex.submit(_fetch_one_pool, c): c for c in pool_targets[:12]}
+        for fut in as_completed(pool_futs):
+            c = pool_futs[fut]
+            key, pool_data = fut.result()
+            pools = (pool_data or {}).get("data") or []
+            if not pools:
+                continue
+            best_pool = max(
+                pools,
+                key=lambda p: _float((p.get("attributes") or {}).get("reserve_in_usd")) or 0.0,
+            )
+            attrs = best_pool.get("attributes") or {}
+            vol = attrs.get("volume_usd") or {}
+            chg = attrs.get("price_change_percentage") or {}
+            tx_h24 = ((attrs.get("transactions") or {}).get("h24")) or {}
+            created_iso = attrs.get("pool_created_at")
+
+            rec = gecko_by_key[key]
+            rec["available"] = True
+            rec["pool_name"] = attrs.get("name")
+            rec["pool_reserve_in_usd"] = _float(attrs.get("reserve_in_usd"))
+            total_res = rec.get("total_reserve_in_usd")
+            pool_res = rec["pool_reserve_in_usd"]
+            if total_res is None or (pool_res is not None and pool_res > total_res):
+                rec["reserve_in_usd"] = pool_res
+            if rec.get("volume_24h_usd") is None:
+                rec["volume_24h_usd"] = _float(vol.get("h24"))
+            if rec.get("price_usd") is None:
+                rec["price_usd"] = _float(attrs.get("token_price_usd") or attrs.get("base_token_price_usd"))
+            if rec.get("fdv_usd") is None:
+                rec["fdv_usd"] = _float(attrs.get("fdv_usd"))
+            if rec.get("market_cap_usd") is None:
+                rec["market_cap_usd"] = _float(attrs.get("market_cap_usd"))
+            rec["pool_created_at"] = created_iso
+            rec["pool_created_at_ms"] = _parse_iso_ms(created_iso)
+            rec["price_change_24h_pct"] = _float(chg.get("h24"))
+            rec["buys_24h"] = _int(tx_h24.get("buys"))
+            rec["sells_24h"] = _int(tx_h24.get("sells"))
 
     return gecko_by_key
 
@@ -538,17 +545,25 @@ def _fetch_goplus(session, candidates):
                     goplus_by_key[c["key"]] = _parse_evm_goplus(raw)
                 else:
                     missed.append(c)
-            for idx, c in enumerate(missed):
-                time.sleep(0.35 if idx == 0 else 0.45)
+
+            # Individual fallback calls run in parallel (max 4 workers; polite 0.3s stagger).
+            def _goplus_evm_single(c, chain, hdrs):
+                time.sleep(0.3)
                 single = get_json(
-                    f"{GOPLUS_BASE}/token_security/{gp_chain}",
+                    f"{GOPLUS_BASE}/token_security/{chain}",
                     params={"contract_addresses": c["contract"].lower()},
-                    headers=headers,
-                    session=session,
+                    headers=hdrs,
+                    session=None,  # each thread uses its own connection
                 )
-                raw = ((single or {}).get("result") or {}).get(c["contract"].lower())
-                if raw:
-                    goplus_by_key[c["key"]] = _parse_evm_goplus(raw)
+                return c, ((single or {}).get("result") or {}).get(c["contract"].lower())
+
+            if missed:
+                with ThreadPoolExecutor(max_workers=min(4, len(missed))) as ex:
+                    futs = {ex.submit(_goplus_evm_single, c, gp_chain, headers): c for c in missed}
+                    for fut in as_completed(futs):
+                        c, raw = fut.result()
+                        if raw:
+                            goplus_by_key[c["key"]] = _parse_evm_goplus(raw)
 
     # 2. Solana GoPlus (/api/v1/solana/token_security) — preserves exact Base58 case.
     # Skip 0-decimal SPL collectibles (e.g. NFTs) which trigger GoPlus code 7012.
@@ -572,17 +587,28 @@ def _fetch_goplus(session, candidates):
                     goplus_by_key[c["key"]] = _parse_solana_goplus(raw)
                 else:
                     missed.append(c)
-            for idx, c in enumerate(missed):
-                time.sleep(0.7 if code == 4029 else 0.45)
+
+            # Individual fallback calls for missed Solana tokens (parallel, max 4 workers).
+            rate_limited = (code == 4029)
+
+            def _goplus_sol_single(c, hdrs, delay):
+                time.sleep(delay)
                 single = get_json(
                     f"{GOPLUS_BASE}/solana/token_security",
                     params={"contract_addresses": c["contract"].strip()},
-                    headers=headers,
-                    session=session,
+                    headers=hdrs,
+                    session=None,
                 )
-                raw = ((single or {}).get("result") or {}).get(c["contract"].strip())
-                if raw:
-                    goplus_by_key[c["key"]] = _parse_solana_goplus(raw)
+                return c, ((single or {}).get("result") or {}).get(c["contract"].strip())
+
+            if missed:
+                delay = 0.7 if rate_limited else 0.4
+                with ThreadPoolExecutor(max_workers=min(4, len(missed))) as ex:
+                    futs = {ex.submit(_goplus_sol_single, c, headers, delay): c for c in missed}
+                    for fut in as_completed(futs):
+                        c, raw = fut.result()
+                        if raw:
+                            goplus_by_key[c["key"]] = _parse_solana_goplus(raw)
 
     return goplus_by_key
 
@@ -662,9 +688,15 @@ def run_token_intelligence(state):
     candidates = _select_candidates(holdings)
     session = requests.Session()
 
+    # Phase 1: DEX Screener batch (fast ~1-2s, results feed GeckoTerminal pool targeting).
     dex_results = _fetch_dex_screener_batch(session, candidates)
-    gecko_results = _fetch_geckoterminal(session, candidates, dex_results)
-    goplus_results = _fetch_goplus(session, candidates)
+
+    # Phase 2: GeckoTerminal + GoPlus run concurrently (both are the slow legs).
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        f_gecko = ex.submit(_fetch_geckoterminal, session, candidates, dex_results)
+        f_goplus = ex.submit(_fetch_goplus, session, candidates)
+        gecko_results = f_gecko.result()
+        goplus_results = f_goplus.result()
 
     results = []
     for holding in candidates:

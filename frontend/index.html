@@ -32,7 +32,7 @@
           <span class="pill">Public addresses only</span>
         </div>
         <label for="wallets">Enter one address per line (up to 5)</label>
-        <textarea id="wallets" rows="4" placeholder="0x...&#10;Solana public address..."></textarea>
+        <textarea id="wallets" rows="4" placeholder="Enter wallet address of any chain"></textarea>
         <div class="input-foot">
           <span>Never enter a private key or recovery phrase.</span>
           <span id="wallet-count">0 / 5 wallets</span>
@@ -51,23 +51,15 @@
           </div>
           <span id="workflow-status" class="status">Preparing</span>
         </div>
-        <div class="timeline">
-          <div class="timeline-item" data-agent="market">
-            <span class="step-icon">1</span><div><strong>Market Intelligence Agent</strong><small>Collecting consolidated holdings, chains, P&amp;L and activity from Zerion</small></div><span class="step-state">Waiting</span>
-          </div>
-          <div class="timeline-item" data-agent="token">
-            <span class="step-icon">2</span><div><strong>Token Intelligence Agent</strong><small>Checking DEX liquidity, pools and GoPlus security across EVM &amp; Solana</small></div><span class="step-state">Waiting</span>
-          </div>
-          <div class="timeline-item" data-agent="risk">
-            <span class="step-icon">3</span><div><strong>Portfolio Risk Agent</strong><small>Calculating deterministic risk indicators and reviewing evidence</small></div><span class="step-state">Waiting</span>
-          </div>
-          <div class="timeline-item" data-agent="advisor">
-            <span class="step-icon">4</span><div><strong>Portfolio Analysis &amp; Advisor Agent</strong><small>Preparing holistic findings and risk-management considerations</small></div><span class="step-state">Waiting</span>
-          </div>
-          <div class="timeline-item" data-agent="report">
-            <span class="step-icon">5</span><div><strong>PDF Report Generator</strong><small>Building charts, tables and the final report</small></div><span class="step-state">Waiting</span>
-          </div>
+        <!-- Animated progress bar -->
+        <div class="progress-bar-track">
+          <div id="progress-bar-fill" class="progress-bar-fill" style="width:0%"></div>
         </div>
+        <div id="progress-pct" class="progress-pct">0%</div>
+        <!-- Active agent label (blinking while running) -->
+        <div id="active-agent-label" class="active-agent-label"></div>
+        <!-- Final flow line shown when all agents complete -->
+        <div id="agent-flow-line" class="agent-flow-line hidden"></div>
       </section>
 
       <section id="report-section" class="panel report-panel hidden">
@@ -77,7 +69,10 @@
             <h2>Your portfolio report is ready</h2>
             <p id="expiry-note">The report is temporarily available for this session.</p>
           </div>
-          <a id="download-btn" class="download-btn" href="#" download>↓ Download PDF</a>
+          <div class="report-actions">
+            <a id="download-btn" class="download-btn" href="#" download>↓ Download PDF</a>
+            <button id="reset-btn" class="secondary-btn">↺ New Analysis</button>
+          </div>
         </div>
         <iframe id="pdf-frame" title="CryptoPilot PDF report"></iframe>
       </section>
