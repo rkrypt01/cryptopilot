@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+import os
 from pathlib import Path
 from typing import List
 
@@ -14,6 +15,24 @@ from reporting.pdf_generator import generate_pdf
 
 BASE_DIR = Path(__file__).resolve().parent
 FRONTEND_DIR = BASE_DIR / "frontend"
+
+
+def _load_local_env():
+    env_file = BASE_DIR / ".env"
+    if not env_file.is_file():
+        return
+    for raw_line in env_file.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and value:
+            os.environ.setdefault(key, value)
+
+
+_load_local_env()
 
 app = FastAPI(title="CryptoPilot", version="1.0.0")
 app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
@@ -110,7 +129,7 @@ async def analyze(request: AnalyzeRequest):
         except Exception as exc:
             # Do not send stack traces, wallet addresses, API responses or secrets to the browser.
             safe_message = str(exc)
-            sensitive_terms = ("api key", "authorization", "secret", "token")
+            sensitive_terms = ("api key", "api_key", "authorization", "bearer ", "secret")
             if any(term in safe_message.lower() for term in sensitive_terms):
                 safe_message = "An upstream service configuration or request error occurred. Check the server logs."
             yield "data: " + json.dumps({

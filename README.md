@@ -132,8 +132,8 @@ The PDF is held temporarily in the browser's memory as a Blob URL. Download it b
 - Wallet-level provenance is retained internally during consolidation.
 - Zerion's `only_simple` filter is used to avoid adding DeFi positions on top of their underlying wallet assets in this MVP.
 - P&L values are summed across supplied wallets. A missing P&L response is reported as unavailable/partial coverage rather than interpreted as zero performance.
-- Token checks are performed on up to 15 highest-value contract holdings to bound API usage.
-- Risk metrics are computed in Python: concentration (0–25), liquidity (0–25), contract security (0–30), speculative exposure (0–10), and a 24-hour price-move proxy (0–10).
+- Token checks are performed on up to 25 contract holdings (prioritizing top valued positions plus unpriced/lesser-known memecoins) using batched provider calls.
+- Risk metrics are value-weighted in Python: concentration (0–25), liquidity & exit depth (0–25), contract/authority security (0–30), speculative/memecoin exposure (0–10), and a 24-hour price-move proxy (0–10), alongside per-token 0–100 risk scores.
 - Groq can adjust the deterministic baseline by at most five points and must provide a reason. Groq does not calculate portfolio balances or invent numeric metrics.
 - Missing data lowers confidence and is not treated as proof of safety.
 - A 24-hour price change is only a proxy; it is not historical realized volatility.
@@ -141,9 +141,9 @@ The PDF is held temporarily in the browser's memory as a Blob URL. Download it b
 ## Important implementation notes / MVP limitations
 
 - Zerion response schemas and provider coverage can evolve. Validate the returned fields against your API plan and current API documentation before production use.
-- The chain identifier mapping in `agents/token_intelligence.py` covers common networks. Add mappings for any additional Zerion chain identifiers you want to support.
-- Solana token contracts are checked through DEX Screener and GeckoTerminal. GoPlus mapping is not configured for Solana in this MVP.
-- The app limits token checks to the 15 largest contract holdings and pagination to 10 pages per wallet to keep request volume bounded.
+- The chain identifier mapping in `agents/token_intelligence.py` covers major EVM chains and Solana. Add mappings for any additional Zerion chain identifiers you want to support.
+- Solana token contracts are checked through DEX Screener, GeckoTerminal, and GoPlus's Solana token security endpoint (`/api/v1/solana/token_security`).
+- The app limits token checks to 25 contract holdings (20 top valued + up to 5 unpriced/lesser-known tokens) and pagination to 10 pages per wallet to keep request volume bounded.
 - The PDF is sent to the browser in the final streamed event, so the server does not need persistent or shared report storage. The browser holds the PDF temporarily for preview and download.
 - For a public deployment, add authentication, per-IP rate limiting, abuse controls, request concurrency limits and stronger wallet-input quotas before sharing widely. Public wallet addresses are not secrets, but analysis requests can consume your API quotas.
 - This is an educational portfolio-screening tool, not financial, tax or legal advice. It does not trade or connect to wallets.

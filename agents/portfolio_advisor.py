@@ -6,34 +6,74 @@ from groq import Groq
 def _fallback_advice(state):
     market = state["market"]
     risk = state["risk"]
+    metrics = risk.get("metrics") or {}
     holdings = market["holdings"][:5]
-    names = ", ".join(f"{h['symbol']} ({h['value_usd']:.2f} USD)" for h in holdings) or "No valued holdings were returned."
+    total = max(float(market.get("total_value_usd") or 0), 0.0)
+    names = ", ".join(
+        f"{h['symbol']} (${h['value_usd']:,.2f}, {(h['value_usd'] / total * 100):.1f}%)" if total > 0
+        else f"{h['symbol']} (${h['value_usd']:,.2f})"
+        for h in holdings
+    ) or "No valued holdings were returned."
+
+    chains = market.get("chain_distribution") or {}
+    top_chain_str = ", ".join(
+        f"{ch} (${val:,.0f})" for ch, val in list(chains.items())[:3]
+    ) or "Unavailable"
+
+    token_risks = risk.get("token_risks") or []
+    risky = [t for t in token_risks if t.get("token_risk_score", 0) >= 45 or t.get("flags")]
+    token_observations = []
+    for t in risky[:5]:
+        flag_text = "; ".join(t["flags"][:3]) if t.get("flags") else "Elevated risk score"
+        token_observations.append(
+            f"{t['symbol']} ({t['chain']}, {t['category']}): token risk {t['token_risk_score']}/100 — {flag_text}."
+        )
+    if not token_observations:
+        token_observations.append("No high-severity contract or liquidity flags were detected among scanned tokens.")
+
     recommendations = [
-        "Review whether the largest positions match your intended risk tolerance and investment horizon.",
-        "Verify liquidity and contract-security coverage independently before making any transaction.",
-        "Re-run the assessment after material portfolio changes; this report is a point-in-time snapshot.",
+        "Verify whether single-asset and single-chain concentration aligns with your target risk limits.",
+        "For flagged memecoins or unverified tokens, check exit pool depth before attempting large swaps.",
+        "Review tokens with active mint, freeze, or modifiable-tax authorities independently before adding capital.",
+        "Re-run this assessment periodically; on-chain liquidity and contract ownership can change rapidly.",
     ]
+
+    pnl = market.get("pnl") or {}
+    pnl_note = (
+        f"Reported realized P&L is ${pnl.get('realized_gain', 0):,.2f} and unrealized P&L is "
+        f"${pnl.get('unrealized_gain', 0):,.2f} (coverage: {pnl.get('coverage', 'unavailable')})."
+        if pnl.get("coverage") != "unavailable"
+        else "Wallet P&L metrics were unavailable from Zerion for the supplied address(es)."
+    )
+
     return {
         "executive_summary": (
-            f"The consolidated portfolio contains approximately ${market['total_value_usd']:,.2f} in reported "
-            f"value across {market['wallet_count']} wallet(s). The screening model assigns a {risk['level'].lower()} "
-            f"risk level ({risk['score']}/100) with {risk['confidence'].lower()} data confidence."
+            f"The consolidated portfolio holds approximately ${market['total_value_usd']:,.2f} across "
+            f"{market['wallet_count']} wallet(s) and {len(chains)} active network(s). The value-weighted "
+            f"screening model assigns a {risk['level'].lower()} risk score of {risk['score']}/100 "
+            f"with {risk['confidence'].lower()} data confidence."
         ),
         "key_findings": [
-            f"Highest-value holdings include: {names}.",
-            f"Portfolio risk score: {risk['score']}/100 ({risk['level']}); baseline {risk['baseline_score']}/100.",
-            "Market and security coverage is incomplete for some chains or tokens; missing information is not evidence of safety.",
+            f"Top holdings: {names}.",
+            f"Primary network exposure: {top_chain_str}.",
+            (
+                f"Unverified token exposure is {metrics.get('unverified_exposure_pct', 0):.1f}% and "
+                f"memecoin/micro-cap exposure is {metrics.get('memecoin_exposure_pct', 0):.1f}% of reported value."
+            ),
+            pnl_note,
         ],
+        "token_observations": token_observations,
         "recommendations": recommendations,
         "stress_scenarios": [
-            "A sharp market-wide drawdown would reduce the USD value of volatile holdings; the report does not forecast a specific loss.",
-            "A liquidity shock could make larger positions difficult to exit near displayed market prices.",
-            "A contract-control or honeypot issue could impair transfers or selling for affected assets.",
+            "A sharp market-wide drawdown would reduce the USD value of volatile assets, particularly high-beta altcoins and memecoins.",
+            "Shallow DEX pools on micro-cap positions can cause severe slippage or failed exits during volatility spikes.",
+            "Active contract authorities (mint, freeze, pause, or high transfer taxes) could restrict liquidity or transfers on affected tokens.",
         ],
         "limitations": [
-            "This is a public-wallet snapshot based on third-party indexed data.",
-            "The 24-hour price-change proxy is not a substitute for historical realized volatility.",
-            "The assessment does not execute trades and is not financial, tax, or legal advice.",
+            "Point-in-time snapshot derived from Zerion, DEX Screener, GeckoTerminal, and GoPlus.",
+            "The 24-hour price-move proxy is not a substitute for historical realized volatility.",
+            "Missing market or security coverage lowers confidence and is never treated as proof of safety.",
+            "Informational screening only; not financial, tax, or legal advice.",
         ],
     }
 
@@ -46,19 +86,64 @@ def run_portfolio_advisor(state):
         state["advice"]["generation_mode"] = "rule-based fallback (GROQ_API_KEY not configured)"
         return state
 
+    market = state["market"]
+    risk = state["risk"]
+    total = max(float(market.get("total_value_usd") or 0), 0.0)
+
     compact = {
         "market": {
-            "wallet_count": state["market"]["wallet_count"],
-            "total_value_usd": state["market"]["total_value_usd"],
-            "pnl": state["market"]["pnl"],
+            "wallet_count": market["wallet_count"],
+            "wallets": [
+                {k: w.get(k) for k in ("wallet_label", "wallet_type", "portfolio_value_usd", "daily_change_pct", "positions_count", "recent_tx_count")}
+                for w in market.get("wallets", [])
+            ],
+            "total_value_usd": market["total_value_usd"],
+            "daily_change_pct": market.get("daily_change_pct"),
+            "chain_distribution": dict(list((market.get("chain_distribution") or {}).items())[:8]),
+            "position_type_distribution": market.get("position_type_distribution"),
+            "pnl": market.get("pnl"),
+            "activity": market.get("activity"),
             "top_holdings": [
-                {k: h.get(k) for k in ("symbol", "name", "chain", "value_usd")}
-                for h in state["market"]["holdings"][:10]
+                {
+                    "symbol": h.get("symbol"),
+                    "name": h.get("name"),
+                    "chain": h.get("chain"),
+                    "value_usd": h.get("value_usd"),
+                    "share_pct": round((h.get("value_usd", 0) / total) * 100, 2) if total > 0 else 0,
+                    "is_verified": h.get("is_verified"),
+                    "price_change_24h_pct": h.get("price_change_24h_pct"),
+                }
+                for h in market["holdings"][:12]
             ],
         },
-        "token_intelligence": state["token_intelligence"]["results"][:15],
-        "risk": state["risk"],
+        "token_risks": [
+            {
+                "symbol": t["symbol"],
+                "chain": t["chain"],
+                "category": t["category"],
+                "value_usd": t["holding_value_usd"],
+                "estimated_value_usd": t["estimated_value_usd"],
+                "token_risk_score": t["token_risk_score"],
+                "risk_level": t["risk_level"],
+                "security_status": t["security_status"],
+                "liquidity_usd": t["liquidity_usd"],
+                "age_days": t["age_days"],
+                "flags": t["flags"][:5],
+            }
+            for t in (risk.get("token_risks") or [])[:18]
+        ],
+        "risk": {
+            "score": risk["score"],
+            "baseline_score": risk["baseline_score"],
+            "level": risk["level"],
+            "confidence": risk["confidence"],
+            "components": risk["components"],
+            "metrics": risk["metrics"],
+            "ai_adjustment": risk["ai_adjustment"],
+            "ai_reason": risk["ai_reason"],
+        },
     }
+
     try:
         client = Groq(api_key=api_key)
         response = client.chat.completions.create(
@@ -66,22 +151,25 @@ def run_portfolio_advisor(state):
             temperature=0.2,
             response_format={"type": "json_object"},
             messages=[
-                {"role": "system", "content": (
-                    "You are an institutional-style digital asset portfolio analyst. Return valid JSON only "
-                    "with keys: executive_summary (string), key_findings (array of strings), recommendations "
-                    "(array of strings), stress_scenarios (array of strings), limitations (array of strings). "
-                    "Use only supplied facts. Do not invent prices, percentages, token risks, or performance. "
-                    "Do not give buy/sell orders, price targets, or guaranteed outcomes. Recommendations must be "
-                    "informational risk-management considerations. Explicitly state when evidence is missing."
-                )},
+                {
+                    "role": "system",
+                    "content": (
+                        "You are an institutional digital-asset portfolio analyst. Return valid JSON only with keys: "
+                        "executive_summary (string), key_findings (array of strings), token_observations (array of strings), "
+                        "recommendations (array of strings), stress_scenarios (array of strings), limitations (array of strings). "
+                        "Use only supplied facts. Never invent prices, balances, percentages, or flags. Do not give buy/sell orders "
+                        "or price targets. Explicitly highlight memecoins, lesser-known/unpriced tokens, Solana/EVM security flags, "
+                        "liquidity gaps, chain concentration, and missing data."
+                    ),
+                },
                 {"role": "user", "content": json.dumps(compact)},
             ],
         )
         advice = json.loads(response.choices[0].message.content)
-        for key in ("key_findings", "recommendations", "stress_scenarios", "limitations"):
-            if not isinstance(advice.get(key), list):
+        for key in ("key_findings", "token_observations", "recommendations", "stress_scenarios", "limitations"):
+            if not isinstance(advice.get(key), list) or not advice.get(key):
                 advice[key] = fallback[key]
-        if not isinstance(advice.get("executive_summary"), str):
+        if not isinstance(advice.get("executive_summary"), str) or not advice["executive_summary"].strip():
             advice["executive_summary"] = fallback["executive_summary"]
         advice["generation_mode"] = "Groq-assisted"
         state["advice"] = advice
