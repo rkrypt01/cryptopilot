@@ -2,6 +2,11 @@
 
 CryptoPilot is a multi-wallet crypto portfolio intelligence MVP. Users enter public wallet addresses; the application consolidates holdings, retrieves wallet P&L, checks token-market and contract-security signals, calculates a deterministic risk score, asks Groq to interpret the evidence, and generates a PDF report.
 
+**[Live Demo](https://socketcircuit.onrender.com)** - Try it out now!
+
+<img width="750" height="400" alt="image" src="https://github.com/user-attachments/assets/7833eb0e-8fd2-4fae-bdb3-21d038badcd3" />
+
+
 ## Architecture
 
 - **FastAPI** serves the static HTML/CSS/JavaScript dashboard and API.
